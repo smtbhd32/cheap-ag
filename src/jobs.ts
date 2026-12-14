@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { dirname, isAbsolute, join, relative } from "node:path";
+import { openCmdCliSession } from "./cmd-cli.js";
 import { redact, type Provider } from "./credentials.js";
 import { holdOpencode, type Opencode } from "./opencode.js";
 import { needsOf, overlap, parsePlan, PLAN_FORMAT, selectGroups, type Group, type Plan, type PlanStep } from "./plan.js";
@@ -145,8 +146,8 @@ export async function delegate(req: DelegateRequest, ctx: WorkerContext): Promis
   if (busy) return failBlock(`${busy} in the working tree; finish or abort it, then delegate again`);
 
   // one boot with one route for every group: a config change would restart OpenCode under the batch's running jobs
-  const opencode = await ctx.opencode(route);
-  const release = holdOpencode();
+  const opencode = ctx.provider.via === "cli" ? undefined : await ctx.opencode(route);
+  const release = ctx.provider.via === "cli" ? () => {} : holdOpencode();
   const shared = { root, input, plan, config, route, opencode, provider: ctx.provider, progress: ctx.progress };
   // wait=false: every group is RUNNING the moment it is created
   if (groups.length === 1) {
@@ -159,7 +160,7 @@ export async function delegate(req: DelegateRequest, ctx: WorkerContext): Promis
   return input.wait === false ? run.render() : run.look(false, ctx.progress);
 }
 
-type Shared = { root: string; input: DelegateInput; plan: Plan; config: Config; route: Route; opencode: Opencode; provider: Provider; progress: Progress };
+type Shared = { root: string; input: DelegateInput; plan: Plan; config: Config; route: Route; opencode?: Opencode; provider: Provider; progress: Progress };
 
 /** One group, one job: what `runGroup` needs beyond what the whole delegation shares. */
 type GroupRun = Shared & {
@@ -292,7 +293,11 @@ function runGroup(g: GroupRun) {
   const isFix = g.fix || (kind ? kind === "fix" : FIX_WORDS.test([...steps.map((s) => `${s.title} ${s.fields.do ?? ""}`), input.source ?? ""].join("\n")));
   let edited = false;
   let carried = new Set<string>(); // paths already dirty when the worktree opened (carried over from the repo): not the worker's edits
-  const dirty = () => git(worktree!.path, ["status", "--porcelain"]).split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
+  const dirty = () =>
+    git(worktree!.path, ["status", "--porcelain"])
+      .split("\n")
+      .map((l) => l.slice(3).trim())
+      .filter((f) => Boolean(f) && (g.provider.via !== "cli" || (f !== ".commandcode" && !f.startsWith(".commandcode/"))));
   const reproDue = () => {
     if (edited || !isFix || !cmds.length || !worktree || !session) return;
     const by = limits.repro_by_turns * scale;
@@ -481,35 +486,43 @@ function runGroup(g: GroupRun) {
       startClock(); // queued time is not working time
       worktree = createWorktree(root, job, config.link_dirs);
       carried = new Set(dirty());
-      session = await openSession({
-        opencode,
-        directory: worktree.path,
-        model,
-        permission: rulesetFor(worktree, cmds, config),
-        step: { label: g.group.label, title: steps.map((s) => s.title).join("; ") },
-        // nobody watches a fix job for a BLOCKED block: its questions are rejected (with a risk line)
-        onQuestion: g.fix ? undefined : (q) => onQuestion(q),
-        onPermission: g.fix ? undefined : onPermission,
-        signal: halt.signal,
-        onEvent: (event, turns) => {
-          appendFileSync(join(dir, "events.jsonl"), redact(JSON.stringify(event)) + "\n");
-          // one progress notification per worker turn; finer events (deltas, usage) would only be noise in /tasks
-          if (event.type === "message.part.updated" && event.properties.part.type === "tool") {
-            const part = event.properties.part;
-            if (part.state.status === "completed" || part.state.status === "error") {
-              const target = toolTarget(part.tool, part.state.input, worktree?.path ?? "");
-              tell(turns, `step ${g.group.label} · turn ${turns} · ${part.tool}${target ? " " + target : ""} · ${elapsed()}s`);
-              if (!stopped && !blocked.has(job)) finalize("RUNNING"); // so `jobs list`/`show` see live turns
-              // finishing on the last allowed turn is fine
-              if (part.tool !== "finish") {
-                overTurns();
-                reproDue();
-              }
+      const onEvent = (event: any, turns: number) => {
+        appendFileSync(join(dir, "events.jsonl"), redact(JSON.stringify(event)) + "\n");
+        // one progress notification per worker turn; finer events (deltas, usage) would only be noise in /tasks
+        if (event.type === "message.part.updated" && event.properties.part.type === "tool") {
+          const part = event.properties.part;
+          if (part.state.status === "completed" || part.state.status === "error") {
+            const target = toolTarget(part.tool, part.state.input, worktree?.path ?? "");
+            tell(turns, `step ${g.group.label} · turn ${turns} · ${part.tool}${target ? " " + target : ""} · ${elapsed()}s`);
+            if (!stopped && !blocked.has(job)) finalize("RUNNING"); // so `jobs list`/`show` see live turns
+            // finishing on the last allowed turn is fine
+            if (part.tool !== "finish") {
+              overTurns();
+              reproDue();
             }
           }
-          if (event.type === "message.updated") overCost();
-        },
-      });
+        }
+        if (event.type === "message.updated") overCost();
+      };
+      session = g.provider.via === "cli"
+        ? await openCmdCliSession({
+            directory: worktree.path,
+            model,
+            signal: halt.signal,
+            onEvent,
+          })
+        : await openSession({
+            opencode: opencode!,
+            directory: worktree.path,
+            model,
+            permission: rulesetFor(worktree, cmds, config),
+            step: { label: g.group.label, title: steps.map((s) => s.title).join("; ") },
+            // nobody watches a fix job for a BLOCKED block: its questions are rejected (with a risk line)
+            onQuestion: g.fix ? undefined : (q) => onQuestion(q),
+            onPermission: g.fix ? undefined : onPermission,
+            signal: halt.signal,
+            onEvent,
+          });
       finalize("RUNNING"); // now with the worktree, so a restart can point at it
       const provider = g.provider.provider;
       // a provider limit is not a cap: the worker aborts the session itself and the job falls back, or stops as BUDGET;
@@ -1171,8 +1184,8 @@ async function integrateLater(root: string, config: Config, batch: string, ctx: 
     const gate = consentGate(root, ctx.provider.provider);
     if ("block" in gate) throw new Error(`no consent for a fix job: ${gate.block.split("\n")[0]}`);
     const plan = parsePlan(readFileSync(join(root, record.plan), "utf8"));
-    const opencode = await ctx.opencode(gate.route);
-    release = holdOpencode();
+    const opencode = ctx.provider.via === "cli" ? undefined : await ctx.opencode(gate.route);
+    release = ctx.provider.via === "cli" ? () => {} : holdOpencode();
     return { root, input: { plan: record.plan, steps: record.steps }, plan, config, route: gate.route, opencode, provider: ctx.provider, progress: ctx.progress };
   };
   try {

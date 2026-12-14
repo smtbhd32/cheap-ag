@@ -14,4 +14,6 @@ else if (process.argv[2] === "watch") {
 }
 else if (process.argv[2] === "hook") process.exit(await (await import("./hook.js")).hook(process.argv.slice(3)));
 else if (process.argv[2] === "codex") await (await import("./server.js")).serve("codex");
+else if (process.argv[2] === "agy") await (await import("./server.js")).serve("agy");
+else if (process.argv[2] === "install") process.exit(await (await import("./install.js")).installCli(process.argv.slice(3)));
 else await (await import("./server.js")).serve();

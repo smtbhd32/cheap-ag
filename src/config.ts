@@ -104,6 +104,17 @@ export function chosenProvider(): string | undefined {
   }
 }
 
+/** Whether authenticated Command Code CLI (`cmd -p`) mode is enabled in user config or CHEAPAG_CMD_CLI=1. */
+export function commandCodeCliConfigured(): boolean {
+  if (process.env.CHEAPAG_CMD_CLI === "1") return true;
+  try {
+    const value = JSON.parse(readFileSync(userConfigFile(), "utf8")) as { commandcode_cli?: unknown };
+    return value?.commandcode_cli === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The user config's `local` server, undefined when none is set; throws on a damaged one. */
 export function localServer(): LocalServer | undefined {
   const file = userConfigFile();
@@ -202,10 +213,14 @@ function read(file: string): Partial<Omit<Config, "limits" | "retention">> & { l
     throw new Error(`${file} is not valid JSON: ${(err as Error).message}`);
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${file} must hold a JSON object`);
-  const { test_cmd, integration_cmd, link_dirs, allow_commands, limits, retention, models, escalation_skip_at, guard_lines, hard_tasks, takeover, on_blocked_command, local, ollama, preset, provider } = value as Record<string, unknown>;
+  const { test_cmd, integration_cmd, link_dirs, allow_commands, limits, retention, models, escalation_skip_at, guard_lines, hard_tasks, takeover, on_blocked_command, local, ollama, preset, provider, commandcode_cli } = value as Record<string, unknown>;
   if (provider !== undefined) {
     if (file !== userConfigFile()) throw new Error(`${file}: provider can only be set in ${userConfigFile()}`);
     if (typeof provider !== "string") throw new Error(`${file}: provider must be a provider id, e.g. opencode-go; switch with cheapag provider`);
+  }
+  if (commandcode_cli !== undefined) {
+    if (file !== userConfigFile()) throw new Error(`${file}: commandcode_cli can only be set in ${userConfigFile()}`);
+    if (typeof commandcode_cli !== "boolean") throw new Error(`${file}: commandcode_cli must be true or false`);
   }
   if (local !== undefined) {
     if (file !== userConfigFile()) throw new Error(`${file}: local can only be set in ${userConfigFile()}, never in a repo`);

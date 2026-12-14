@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, basename, join, relative } from "node:path";
 import { loadConfig, type Config } from "./config.js";
+import { openCmdCliSession } from "./cmd-cli.js";
 import { consentGate } from "./consent.js";
 import { redact, type Provider } from "./credentials.js";
 import { gzipEvents, records } from "./jobs.js";
@@ -67,8 +68,8 @@ export async function research(
   const { limits } = config;
   const maxWords = Math.min(input.max_words ?? DEFAULT_WORDS, MAX_WORDS);
 
-  const opencode = await ctx.opencode(gate.route);
-  const release = holdOpencode();
+  const opencode = ctx.provider.via === "cli" ? undefined : await ctx.opencode(gate.route);
+  const release = ctx.provider.via === "cli" ? () => {} : holdOpencode();
   const { id, dir } = newResearch(root);
   const write = (name: string, value: unknown) => writeFileSync(join(dir, name), redact(typeof value === "string" ? value : JSON.stringify(value, null, 2) + "\n"));
   // the research model, then its fallbacks, each only if the repo's allowlist kept it (src/consent.ts)
@@ -105,24 +106,24 @@ export async function research(
       if (why.cap !== "turns") halt.abort(); // a turn cap lets the turn end: partialAnswer() needs a live session (as src/jobs.ts)
     };
     const timer = setTimeout(() => stop({ status: "FAIL", reason: `minute cap (${limits.max_minutes} min) reached` }), limits.max_minutes * 60_000);
-    const session: Session = await openSession({
-      opencode, directory: worktree.path, model: models.first, agent: RESEARCH_AGENT, permission, signal: halt.signal,
-      onEvent: (event, turns) => {
-        appendFileSync(join(dir, "events.jsonl"), redact(JSON.stringify(event)) + "\n");
-        if (event.type === "message.part.updated" && event.properties.part.type === "tool") {
-          const { tool, state } = event.properties.part;
-          if (state.status === "completed" && tool === "read") files.add(String(state.input.filePath));
-          if (state.status === "completed" && tool === "bash") ran.push(String(state.input.command ?? ""));
-          if (state.status === "completed" || state.status === "error") {
-            ctx.progress(turns, `turn ${turns}: ${tool}`);
-            if (turns >= limits.max_turns) stop({ status: "FAIL", reason: `turn cap (${limits.max_turns}) reached`, cap: "turns" });
-          }
+    const onEvent = (event: any, turns: number) => {
+      appendFileSync(join(dir, "events.jsonl"), redact(JSON.stringify(event)) + "\n");
+      if (event.type === "message.part.updated" && event.properties.part.type === "tool") {
+        const { tool, state } = event.properties.part;
+        if (state.status === "completed" && tool === "read") files.add(String(state.input.filePath));
+        if (state.status === "completed" && tool === "bash") ran.push(String(state.input.command ?? ""));
+        if (state.status === "completed" || state.status === "error") {
+          ctx.progress(turns, `turn ${turns}: ${tool}`);
+          if (turns >= limits.max_turns) stop({ status: "FAIL", reason: `turn cap (${limits.max_turns}) reached`, cap: "turns" });
         }
-        if (event.type === "message.updated" && session.totals().usage.costUsd >= limits.max_cost_usd) {
-          stop({ status: "BUDGET", reason: `job cap ($${limits.max_cost_usd.toFixed(2)}) reached` });
-        }
-      },
-    });
+      }
+      if (event.type === "message.updated" && session.totals().usage.costUsd >= limits.max_cost_usd) {
+        stop({ status: "BUDGET", reason: `job cap ($${limits.max_cost_usd.toFixed(2)}) reached` });
+      }
+    };
+    const session: Session = ctx.provider.via === "cli"
+      ? await openCmdCliSession({ directory: worktree.path, model: models.first, agent: RESEARCH_AGENT, signal: halt.signal, onEvent })
+      : await openSession({ opencode: opencode!, directory: worktree.path, model: models.first, agent: RESEARCH_AGENT, permission, signal: halt.signal, onEvent });
     try {
       // a provider limit continues the same session on the next fallback (src/routing.ts), never waiting it out
       ({ text, error, budget, provider: providerDown } = await runRouted(session, prompt, models, ctx.provider.provider));

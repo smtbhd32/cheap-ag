@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { userConfigFile } from "./config.js";
+import { commandCodeCliConfigured, userConfigFile } from "./config.js";
 import { consentGate, describe, readConsent, writeConsent } from "./consent.js";
-import { detectProvider, LOGIN_COMMAND, PROVIDERS, providerLabel, redact, usableProviders, type Provider } from "./credentials.js";
+import { detectProvider, LOGIN_COMMAND, PROVIDERS, providerLabel, redact, savedProviders, usableProviders, type Provider } from "./credentials.js";
 import { liveCheck, regionHint, setUserKey, unfinishedInstallHint } from "./login.js";
 import { projectRoot } from "./workspace.js";
 
@@ -79,7 +79,11 @@ export async function provider(args: string[]): Promise<number> {
     }
   }
 
-  const check = await liveCheck({ provider: target, via: target === "local" || target === "ollama" ? "config" : "login" } as Provider);
+  const via: Provider["via"] =
+    target === "local" || target === "ollama" ? "config"
+    : target === "commandcode" && !savedProviders().includes("commandcode") && commandCodeCliConfigured() ? "cli"
+    : "login";
+  const check = await liveCheck({ provider: target, via } as Provider);
   if (!check.ok) {
     rollBack();
     out(`✗ ${check.line}`);

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createOpencodeClient } from "@opencode-ai/sdk/v2";
+import { cmdCliModels } from "./cmd-cli.js";
 import { ollamaEndpoint, userConfigFile } from "./config.js";
 import type { Provider } from "./credentials.js";
 import { ensureOpencode } from "./opencode.js";
@@ -10,6 +11,7 @@ export type CatalogModel = { id: string; name: string; input: number; output: nu
 
 /** The provider's tool-calling models from the bundled OpenCode's own catalog, cheapest input price first. */
 export async function catalog(provider: Provider, cwd: string): Promise<CatalogModel[]> {
+  if (provider.via === "cli") return cmdCliModels();
   // Ollama is not in OpenCode's catalog: ask its own API, which is also what `cheapag login` offers
   if (provider.provider === "ollama") {
     const ollama = ollamaEndpoint();

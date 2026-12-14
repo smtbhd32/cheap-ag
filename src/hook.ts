@@ -6,6 +6,7 @@ import { projectRoot } from "./workspace.js";
 
 const USAGE = "usage: cheapag hook [on | off]";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "apply_patch", "Bash"]);
+const AGY_EDIT_TOOLS = new Set(["edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "run_command"]);
 // Bash forms that write a file: redirects and heredocs into a path, in-place sed/perl, tee, cp/mv targets, and
 // python/node one-liners that open files for writing. The benchmark showed Claude writing whole files this way.
 const BASH_WRITES = [
@@ -18,7 +19,7 @@ const BASH_INPLACE = /\b(?:sed|perl)\s+(?:-[a-zA-Z]*i|--in-place)\b/;
 const BASH_CODE_WRITES = /\b(?:python3?|node)\s+-[ce]\b[\s\S]*(?:open\([^)]*["'][wa]|writeFile|writeFileSync|\.write_text)/;
 // the plugin's server and a `cheapag login` registration give the tool different prefixes, so name both
 const REDIRECT = "write a plan step and use the cheapag server's delegate tool (mcp__plugin_cheapag_cheapag__delegate, or mcp__cheapag__delegate) instead.";
-const CHEAPAG_TOOL = /^mcp__(?:plugin_cheapag_)?cheapag__/;
+const CHEAPAG_TOOL = /^(?:mcp__(?:plugin_cheapag_)?cheapag__|mcp_.*cheapag_)/;
 // a job block's first word means the worker did not finish the step (the server's FAIL/PARTIAL/TIMEOUT)
 const NOT_DONE = /^(?:FAIL|PARTIAL|TIMEOUT) j\w+ /;
 // an OK whose checks passed in the worker's worktree (ticket 30: re-running them caught nothing)
@@ -29,13 +30,13 @@ const PERMISSION_REPLY = "This job is asking for a command permission: ask the u
 // shortcut: the usual runners only; add the repo's test_cmd if Claude re-runs tests through a custom script
 const TEST_CMD = /swebench-test\.sh|\bpytest\b|runtests\.py|bin\/test\b|\b(?:npm|pnpm|yarn|bun) (?:run )?test\b|node --test|\btox\b|\bvitest\b|\bjest\b|\bgo test\b|\bcargo test\b|\b(?:mvn|gradle|gradlew) test\b|\brspec\b|\bphpunit\b|-m unittest\b|\bmake test\b/;
 // sonnet take-over: reads are how the subagent (or Claude) inspects the worker's diff before handing it over
-const READ_TOOLS = new Set(["Read", "Grep", "Glob", "LS"]);
+const READ_TOOLS = new Set(["Read", "Grep", "Glob", "LS", "read_file", "view_file", "view_file_outline", "view_code_item", "grep_search", "find_by_name", "list_dir", "read_terminal", "command_status"]);
 // asking the user and loading a tool are free in both take-over modes (ticket 51)
-const ASK_TOOLS = new Set(["AskUserQuestion", "ToolSearch"]);
+const ASK_TOOLS = new Set(["AskUserQuestion", "ToolSearch", "ask_question"]);
 // the desktop app's own tools, e.g. mcp__ccd_turn__wrap_up, are the user's session, not the repo
 const DESKTOP_TOOL = "mcp__ccd_";
 // edits outside the repo cannot touch the worker's worktree, so the taker may make them (the Sonnet branch only)
-const OUTSIDE_EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+const OUTSIDE_EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]);
 const READ_PARTS = ["git diff", "git log", "git show", "git status", "cat", "head", "tail", "ls", "grep", "rg", "wc", "find", "pwd", "echo"];
 
 /** Presence of this file under `.cheapag/` turns the guard on for the repo; it ships off (spec A6). */
@@ -49,7 +50,7 @@ const flag = (root: string) => join(root, ".cheapag", "hook.json");
 export function hook(args: string[]): number | Promise<number> {
   if (args.length === 1 && args[0] === "guard") return guard();
   if (args.length === 1 && args[0] === "context") return context();
-  if (args.length === 2 && args[0] === "context" && args[1] === "codex") return context("codex");
+  if (args.length === 2 && args[0] === "context" && (args[1] === "codex" || args[1] === "agy")) return context(args[1]);
   if (args.length === 1 && args[0] === "result") return result();
   const out = (line: string) => process.stdout.write(line + "\n");
   if (args.length > 1 || (args.length && args[0] !== "on" && args[0] !== "off")) {
@@ -92,30 +93,48 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const updateCacheFile = () => join(dirname(userConfigFile()), "update-check.json");
 type UpdateCache = { checked?: number; latest?: string };
 
+/** True when stdin or PLUGIN_ROOT comes from Google Antigravity's camelCase hook runtime. */
+function isAgyPayload(raw: unknown): boolean {
+  if (process.env.PLUGIN_ROOT && /[\\/]\.gemini[\\/]/.test(process.env.PLUGIN_ROOT)) return true;
+  if (!raw || typeof raw !== "object") return false;
+  const r = raw as Record<string, unknown>;
+  return r.hookEventName !== undefined || r.conversationId !== undefined || r.toolCall !== undefined || r.transcriptPath !== undefined;
+}
+
 /**
  * Codex sets PLUGIN_ROOT for plugin hook commands (Claude Code sets only CLAUDE_PLUGIN_ROOT), and its hook stdin has a
  * transcript_path under a `.codex` directory; either signal means the shared hooks file is running under Codex.
  */
-function codexHost(): boolean {
+function codexHost(raw?: unknown): boolean {
+  if (isAgyPayload(raw)) return false;
   if (process.env.PLUGIN_ROOT) return true;
-  if (process.stdin.isTTY) return false;
-  try {
-    const input = JSON.parse(readFileSync(0, "utf8")) as { transcript_path?: unknown };
-    return typeof input.transcript_path === "string" && /[\\/]\.codex[\\/]/.test(input.transcript_path);
-  } catch {
-    return false;
-  }
+  if (!raw || typeof raw !== "object") return false;
+  const tp = (raw as { transcript_path?: unknown }).transcript_path;
+  return typeof tp === "string" && /[\\/]\.codex[\\/]/.test(tp);
 }
 
 /**
- * The SessionStart output: a short delegate pointer for Claude, or the full Codex server instructions for Codex (which
- * never sees the MCP `instructions`), plus a Claude-Code-style update notice when a new minor or major version is out.
- * The version check never throws or prints: a registry that is slow, offline or broken just leaves the session's
- * context byte-identical.
+ * The SessionStart output: a short delegate pointer for Claude/Antigravity, or full Codex server instructions for Codex
+ * (which never sees MCP `instructions`), plus an update notice when a new minor or major version is out.
  */
-async function context(host?: "claude" | "codex"): Promise<number> {
-  const target = host ?? (codexHost() ? "codex" : "claude");
+async function context(host?: "claude" | "codex" | "agy"): Promise<number> {
+  let stdinJson: unknown;
+  if (!host && !process.stdin.isTTY) {
+    try {
+      const raw = readFileSync(0, "utf8").trim();
+      if (raw) stdinJson = JSON.parse(raw);
+    } catch {
+      stdinJson = undefined;
+    }
+  }
+  const target = host ?? (isAgyPayload(stdinJson) ? "agy" : codexHost(stdinJson) ? "codex" : "claude");
   const latest = await newerVersion();
+  if (target === "agy") {
+    const notice = latest && `Cheap Agent ${latest} is available (you have ${INSTALLED}). Update: npx cheap-agent@latest`;
+    const msg = notice ? `${SESSION_CONTEXT} ${notice}` : SESSION_CONTEXT;
+    process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: msg } }] }) + "\n");
+    return 0;
+  }
   // The terminal notice is yellow, except in the desktop app, which renders no colours; there the sentence Claude
   // reads in additionalContext is what surfaces the update.
   const systemMessage = latest && colour(`Cheap Agent ${latest} is available (you have ${INSTALLED}). Update: npx cheap-agent@latest`);
@@ -186,23 +205,107 @@ function nums(v: string): readonly [number, number, number] | undefined {
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
 }
 
+/** Stores the latest MCP tool result in `agy` mode so Antigravity PostToolUse can update takeover state cleanly. */
+export function recordAgyResult(root: string, textOut: string) {
+  try {
+    mkdirSync(join(root, ".cheapag", "hook"), { recursive: true });
+    writeFileSync(join(root, ".cheapag", "hook", "agy-last.json"), JSON.stringify({ at: Date.now(), text: textOut }));
+  } catch {
+    // best effort: never block tool return
+  }
+}
+
+function normalizeAgyTool(rawName: string, rawArgs: Record<string, unknown>): { tool_name: string; tool_input: Record<string, unknown> } {
+  if (rawName === "call_mcp_tool") {
+    const innerName = String(rawArgs.ToolName ?? rawArgs.toolName ?? rawArgs.name ?? "");
+    let parsed: Record<string, unknown> = {};
+    const innerArgs = rawArgs.Arguments ?? rawArgs.arguments;
+    if (typeof innerArgs === "string") {
+      try { parsed = JSON.parse(innerArgs) as Record<string, unknown>; } catch {}
+    } else if (innerArgs && typeof innerArgs === "object") parsed = innerArgs as Record<string, unknown>;
+    return { tool_name: innerName, tool_input: parsed };
+  }
+  if (rawName === "run_command") {
+    return { tool_name: "Bash", tool_input: { ...rawArgs, command: rawArgs.CommandLine ?? rawArgs.command } };
+  }
+  if (rawName === "write_file" || rawName === "write_to_file") {
+    return {
+      tool_name: "Write",
+      tool_input: { ...rawArgs, file_path: rawArgs.Path ?? rawArgs.TargetFile ?? rawArgs.file_path ?? rawArgs.path, content: rawArgs.Content ?? rawArgs.CodeContent ?? rawArgs.content },
+    };
+  }
+  if (rawName === "edit_file") {
+    const filePath = rawArgs.Path ?? rawArgs.file_path ?? rawArgs.path;
+    if (Array.isArray(rawArgs.Edits)) {
+      const edits = rawArgs.Edits.map((e: any) => ({ old_string: e?.Target ?? e?.old_string ?? "", new_string: e?.Replacement ?? e?.new_string ?? "" }));
+      return { tool_name: "MultiEdit", tool_input: { ...rawArgs, file_path: filePath, edits } };
+    }
+    return { tool_name: "Edit", tool_input: { ...rawArgs, file_path: filePath, old_string: rawArgs.Target ?? rawArgs.old_string ?? "", new_string: rawArgs.Replacement ?? rawArgs.new_string ?? "" } };
+  }
+  if (rawName === "replace_file_content") {
+    return {
+      tool_name: "Edit",
+      tool_input: { ...rawArgs, file_path: rawArgs.TargetFile ?? rawArgs.file_path ?? rawArgs.path, old_string: rawArgs.TargetContent ?? rawArgs.old_string ?? "", new_string: rawArgs.ReplacementContent ?? rawArgs.new_string ?? "" },
+    };
+  }
+  if (rawName === "multi_replace_file_content") {
+    const chunks = Array.isArray(rawArgs.ReplacementChunks) ? rawArgs.ReplacementChunks : [];
+    const edits = chunks.map((c: any) => ({ old_string: c?.TargetContent ?? "", new_string: c?.ReplacementContent ?? "" }));
+    return { tool_name: "MultiEdit", tool_input: { ...rawArgs, file_path: rawArgs.TargetFile ?? rawArgs.file_path ?? rawArgs.path, edits } };
+  }
+  const filePath = rawArgs.Path ?? rawArgs.TargetFile ?? rawArgs.file_path ?? rawArgs.path;
+  return { tool_name: rawName, tool_input: { ...rawArgs, ...(filePath !== undefined && { file_path: filePath }) } };
+}
+
+function normalizeHookInput(raw: unknown): Input {
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw as Record<string, unknown>;
+  if (!isAgyPayload(raw)) return r as Input;
+  const cwd = typeof r.cwd === "string" ? r.cwd : Array.isArray(r.workspacePaths) && typeof r.workspacePaths[0] === "string" ? r.workspacePaths[0] : undefined;
+  const session_id = typeof r.session_id === "string" ? r.session_id : typeof r.conversationId === "string" ? r.conversationId : undefined;
+  const prompt_id = typeof r.prompt_id === "string" ? r.prompt_id : session_id ? `${session_id}:${String(r.lastUserInput ?? "")}` : undefined;
+  const tc = (r.toolCall && typeof r.toolCall === "object" ? r.toolCall : {}) as { name?: unknown; args?: unknown };
+  const rawName = typeof tc.name === "string" ? tc.name : typeof r.tool_name === "string" ? r.tool_name : "";
+  const rawArgs = (tc.args && typeof tc.args === "object" ? tc.args : r.tool_input && typeof r.tool_input === "object" ? r.tool_input : {}) as Record<string, unknown>;
+  const mapped = rawName ? normalizeAgyTool(rawName, rawArgs) : { tool_name: typeof r.tool_name === "string" ? r.tool_name : undefined, tool_input: rawArgs };
+  return {
+    agy: true,
+    session_id,
+    prompt_id,
+    agent_id: typeof r.agent_id === "string" ? r.agent_id : undefined,
+    cwd,
+    tool_name: mapped.tool_name,
+    tool_input: mapped.tool_input,
+    tool_response: r.tool_response ?? r.result,
+  };
+}
+
 /**
- * Reads Claude Code's PreToolUse JSON on stdin; prints a deny decision or nothing (no decision: the normal permission
- * flow applies, so the guard never approves anything). Any error allows: a broken guard must never block editing.
+ * Reads PreToolUse JSON on stdin; emits a deny decision or nothing (Claude/Codex) / `{}` (Antigravity).
+ * Any error allows: a broken guard must never block editing.
  */
 function guard(): number {
+  let agy = false;
   try {
-    const input = JSON.parse(readFileSync(0, "utf8"));
+    const raw = JSON.parse(readFileSync(0, "utf8"));
+    const input = normalizeHookInput(raw);
+    agy = Boolean(input.agy);
     const reason = budget(input) ?? check(input);
-    if (reason) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }) + "\n");
+    if (reason) {
+      process.stdout.write(JSON.stringify(
+        agy ? { decision: "deny", reason } : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } },
+      ) + "\n");
+      return 0;
+    }
   } catch {
     // allow
   }
+  if (agy) process.stdout.write("{}\n");
   return 0;
 }
 
 // agent_id is set only on a subagent's calls (seen live on Claude Code 2.1.285); the prompt rules never count or deny them
-type Input = { session_id?: string; prompt_id?: string; agent_id?: string; cwd?: string; tool_name?: string; tool_input?: Record<string, unknown>; tool_response?: unknown };
+type Input = { agy?: boolean; session_id?: string; prompt_id?: string; agent_id?: string; cwd?: string; tool_name?: string; tool_input?: Record<string, unknown>; tool_response?: unknown };
 /** What this user prompt's cheapag results were: the worker did not finish a step (and Claude's calls since), or an OK passed its checks. */
 type PromptState = { prompt: string; calls: number; notDone?: boolean; okPassed?: boolean; permission?: string };
 
@@ -231,7 +334,7 @@ function budget(input: Input): string | undefined {
   }
   if (state.prompt !== input.prompt_id) return; // a new user prompt starts fresh
   const tool = input.tool_name ?? "";
-  if (state.permission && tool === "AskUserQuestion") {
+  if (state.permission && (tool === "AskUserQuestion" || tool === "ask_question")) {
     // the user is being asked: whatever they pick is theirs, and the reply that follows may go through
     state = { ...state, permission: undefined };
     writeFileSync(file, JSON.stringify(state satisfies PromptState));
@@ -242,7 +345,7 @@ function budget(input: Input): string | undefined {
   if (CHEAPAG_TOOL.test(tool)) return;
   const config = loadConfig(root);
   if (state.notDone && config.takeover === "ask") {
-    if (input.tool_name === "AskUserQuestion") {
+    if (input.tool_name === "AskUserQuestion" || input.tool_name === "ask_question") {
       // the user is being asked: whatever they pick is theirs
       writeFileSync(file, JSON.stringify({ ...state, notDone: undefined } satisfies PromptState));
       return;
@@ -252,9 +355,11 @@ function budget(input: Input): string | undefined {
     if (OUTSIDE_EDITS.has(input.tool_name ?? "") && outside(root, input.cwd, input.tool_input)) return;
     const command = input.tool_input?.command;
     if (input.tool_name === "Bash" && typeof command === "string" && readOnly(command)) return;
-    return "The worker did not finish this step: ask the user first (continue with Claude, retry the worker on another model, or stop) with one question, then do what they pick.";
+    return input.agy
+      ? "The worker did not finish this step: ask the user first (continue yourself, retry the worker on another model, or stop), then do what they pick."
+      : "The worker did not finish this step: ask the user first (continue with Claude, retry the worker on another model, or stop) with one question, then do what they pick.";
   }
-  if (state.notDone && config.takeover === "sonnet") {
+  if (state.notDone && config.takeover === "sonnet" && !input.agy) {
     if (input.tool_name === "Agent" || input.tool_name === "Task") {
       // the hand-off is happening: one per FAIL, so the guard is off once the taker takes over
       writeFileSync(file, JSON.stringify({ ...state, notDone: undefined } satisfies PromptState));
@@ -280,19 +385,34 @@ function budget(input: Input): string | undefined {
   }
 }
 
-/** Reads Claude Code's PostToolUse JSON for a cheapag tool and records what its result means for this prompt. Never blocks. */
+/** Reads PostToolUse JSON for a cheapag tool and records what its result means for this prompt. Never blocks. */
 function result(): number {
+  let agy = false;
   try {
-    const input: Input = JSON.parse(readFileSync(0, "utf8"));
-    if (!input.session_id || !input.prompt_id || input.agent_id || typeof input.cwd !== "string") return 0;
-    const out = text(input.tool_response);
+    const raw = JSON.parse(readFileSync(0, "utf8"));
+    const input = normalizeHookInput(raw);
+    agy = Boolean(input.agy);
+    if (!input.session_id || !input.prompt_id || input.agent_id || typeof input.cwd !== "string") {
+      if (agy) process.stdout.write("{}\n");
+      return 0;
+    }
+    const root = projectRoot(input.cwd);
+    let out = text(input.tool_response);
+    if (!out && agy) {
+      try {
+        const last = JSON.parse(readFileSync(join(root, ".cheapag", "hook", "agy-last.json"), "utf8")) as { at?: number; text?: string };
+        if (typeof last.text === "string" && typeof last.at === "number" && Date.now() - last.at < 60_000) out = last.text;
+      } catch {}
+    }
     const notDone = didNotFinish(out), okPassed = OK_PASSED.test(out);
     // the worker's own `land applied` finished the block: drop the take-over even when the check never ran
     const cleared = /^OK j\w+ (applied|discarded)\b/m.test(out);
     // a command permission block: Claude must ask the user before it may reply (ticket 69)
     const permission = PERMISSION_BLOCK.exec(out)?.[1];
-    if (!notDone && !okPassed && !cleared && !permission) return 0;
-    const root = projectRoot(input.cwd);
+    if (!notDone && !okPassed && !cleared && !permission) {
+      if (agy) process.stdout.write("{}\n");
+      return 0;
+    }
     const file = stateFile(root, input.session_id);
     let state: PromptState = { prompt: input.prompt_id, calls: 0 };
     try {
@@ -308,6 +428,7 @@ function result(): number {
   } catch {
     // never block
   }
+  if (agy) process.stdout.write("{}\n");
   return 0;
 }
 
@@ -323,7 +444,7 @@ function text(v: unknown): string {
 }
 
 function check(input: Input): string | undefined {
-  if (process.env.CHEAPAG_ALLOW_EDITS === "1" || !EDIT_TOOLS.has(input.tool_name ?? "")) return;
+  if (process.env.CHEAPAG_ALLOW_EDITS === "1" || (!EDIT_TOOLS.has(input.tool_name ?? "") && !AGY_EDIT_TOOLS.has(input.tool_name ?? ""))) return;
   const tool = input.tool_input ?? {};
   if (typeof input.cwd !== "string") return;
   if (input.tool_name === "Bash") return typeof tool.command === "string" ? bashCheck(input.cwd, tool.command) : undefined;

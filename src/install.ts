@@ -1,8 +1,11 @@
-import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkCmdCli } from "./cmd-cli.js";
 import { userConfigFile } from "./config.js";
+import { detectProvider } from "./credentials.js";
 import { normalisePath, runCli, which } from "./platform.js";
 
 /**
@@ -35,7 +38,7 @@ const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const entry = ${JSON.stringify(entry)};
-if (process.argv[2] === "hook" && process.argv[3] === "guard") {
+if (!process.env.PLUGIN_ROOT && process.argv[2] === "hook" && process.argv[3] === "guard") {
   let root;
   try {
     root = execFileSync("git", ["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
@@ -108,6 +111,110 @@ export function installPlugin(out: (line?: string) => void, { update = false }: 
     ? `✓ Updated the cheapag plugin to ${version}`
     : "✓ Added the cheapag plugin to Claude Code (its /cheapag commands and hooks)");
   return true;
+}
+
+/** Writes the Antigravity plugin bundle directly into `pluginsDir/cheapag` using the fast Node launcher; returns plugin dir. */
+export function writeAgyPlugin(
+  entry: string,
+  nodeBin: string,
+  opts: { platform?: NodeJS.Platform; pluginsDir?: string } = {},
+) {
+  const platform = opts.platform ?? process.platform;
+  const pluginsDir = opts.pluginsDir ?? join(homedir(), ".gemini", "config", "plugins");
+  const { launcher } = installPaths();
+  mkdirSync(dirname(launcher), { recursive: true });
+  writeFileSync(launcher, launcherScript(entry));
+  const ref = platform === "win32" ? `node "${normalisePath(launcher)}"` : `node '${launcher}'`;
+
+  const plugin = join(pluginsDir, "cheapag");
+  rmSync(plugin, { recursive: true, force: true });
+  cpSync(PLUGIN_SRC, plugin, { recursive: true });
+  // Keep only Antigravity-native plugin files so `agy plugin validate --strict` stays warning-free
+  for (const drop of [".mcp.json", "codex.mcp.json", ".claude-plugin", ".codex-plugin", "hooks"]) {
+    rmSync(join(plugin, drop), { recursive: true, force: true });
+  }
+  const skills = readdirSync(join(plugin, "skills")).map((s) => join(plugin, "skills", s, "SKILL.md"));
+  for (const f of skills) writeFileSync(f, readFileSync(f, "utf8").replaceAll(NPX, ref));
+
+  const hooksFile = join(plugin, "hooks.json");
+  if (platform === "win32") {
+    const json = JSON.parse(readFileSync(hooksFile, "utf8"));
+    const command = (action: string) => `${ref} hook ${action}`;
+    json.cheapag.SessionStart[0].command = command("context agy");
+    json.cheapag.PreToolUse[0].hooks[0].command = command("guard");
+    json.cheapag.PostToolUse[0].hooks[0].command = command("result");
+    writeFileSync(hooksFile, JSON.stringify(json, null, 2) + "\n");
+  } else {
+    writeFileSync(hooksFile, readFileSync(hooksFile, "utf8").replaceAll(NPX, ref));
+  }
+
+  // Launch MCP server directly via local node + entry when local entry exists, bypassing npx startup latency
+  const mcpFile = join(plugin, "mcp_config.json");
+  writeFileSync(mcpFile, JSON.stringify({
+    mcpServers: {
+      cheapag: {
+        command: nodeBin,
+        args: [entry, "agy"],
+      },
+    },
+  }, null, 2) + "\n");
+  return plugin;
+}
+
+/** Installs or updates the `cheapag` plugin in Antigravity and optionally enables authenticated `cmd` CLI when unconfigured. */
+export async function installAgyPlugin(
+  out: (line?: string) => void,
+  { update = false, configureCmd = true }: { update?: boolean; configureCmd?: boolean } = {},
+): Promise<boolean> {
+  const agy = which("agy");
+  if (!agy) {
+    out("Antigravity CLI (`agy`) was not found on PATH.");
+    return false;
+  }
+  const entry = realpathSync(process.argv[1]);
+  const pluginDir = writeAgyPlugin(entry, stableNode());
+  if (configureCmd && !detectProvider()) {
+    const cli = await checkCmdCli();
+    if (cli.authenticated) {
+      const file = userConfigFile();
+      mkdirSync(dirname(file), { recursive: true });
+      const prev = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+      const defaultModels = prev.models || prev.preset ? {} : {
+        models: {
+          implement: "commandcode/deepseek/deepseek-v4.1-flash",
+          medium: "commandcode/qwen/qwen3.7-plus",
+          hard: "commandcode/zai-org/glm-5.3",
+          escalation: "commandcode/deepseek/deepseek-v4-pro",
+          research: "commandcode/qwen/qwen3.8-flash",
+          fallback: ["commandcode/qwen/qwen3.7-plus", "commandcode/z-ai/glm-5.3-flash", "commandcode/zai-org/glm-5.3"],
+        },
+      };
+      writeFileSync(file, JSON.stringify({ ...prev, ...defaultModels, provider: "commandcode", commandcode_cli: true }, null, 2) + "\n");
+      out(`✓ Enabled Command Code CLI (cmd ${cli.version ?? ""}) for Cheap Agent with complexity tiers & open-source fallbacks (no extra API key needed)`);
+    }
+  }
+  const v = runCli("agy", ["plugin", "validate", "--strict", pluginDir], { encoding: "utf8" });
+  if (!v || v.status !== 0) {
+    out(`✗ agy plugin validate failed (${((v?.stderr || v?.stdout) ?? "").trim().split("\n")[0]})`);
+    return false;
+  }
+  out(update
+    ? `✓ Updated the cheapag plugin for Antigravity to ${version} (${pluginDir})`
+    : `✓ Installed the cheapag plugin for Antigravity (${pluginDir})`);
+  return true;
+}
+
+/** CLI handler for `cheapag install [agy|claude]`. */
+export async function installCli(args: string[]): Promise<number> {
+  const out = (line = "") => process.stdout.write(line + "\n");
+  const target = args[0] ?? "agy";
+  const noCmd = args.includes("--no-cmd-config");
+  if (target !== "agy" && target !== "claude") {
+    out("usage: cheapag install [agy | claude] [--no-cmd-config]");
+    return 1;
+  }
+  if (target === "claude") return installPlugin(out) ? 0 : 1;
+  return (await installAgyPlugin(out, { configureCmd: !noCmd })) ? 0 : 1;
 }
 
 /** A `node` on PATH resolving to this same binary (e.g. Homebrew's bin symlink) survives upgrades; the versioned execPath doesn't. */

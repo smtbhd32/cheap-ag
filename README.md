@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/npm/v/cheap-agent?style=flat-square&color=111111&label=npm" alt="npm">
-  <img src="https://img.shields.io/badge/for-Claude%20Code%20%7C%20Codex-111111?style=flat-square" alt="For Claude Code and Codex">
+  <img src="https://img.shields.io/badge/for-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-111111?style=flat-square" alt="For Claude Code, Codex, and Antigravity">
   <img src="https://img.shields.io/badge/cheap%20model-%C2%BD%C2%A2%20a%20task-111111?style=flat-square" alt="Cheap model: half a cent a task">
   <img src="https://img.shields.io/badge/tested%20on-SWE--bench%20Verified-111111?style=flat-square" alt="Tested on SWE-bench Verified">
   <img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="MIT License">
@@ -38,7 +38,7 @@
 
 ## Install
 
-Works in Claude Code and Codex. One login covers both.
+Works in Claude Code, Codex, and Google Antigravity (`agy`). One setup covers them all.
 
 ### Let agent install
 
@@ -105,9 +105,31 @@ $cheapag:allow
 
 **That's it.** Ask Codex for changes like you always do.
 
+### Google Antigravity (`agy`)
+
+Install the Antigravity plugin (automatically uses your authenticated `cmd` CLI if no provider login is configured yet):
+
+```bash
+npx cheap-agent install agy
+```
+
+Or install directly via Antigravity CLI:
+
+```bash
+agy plugin install ./plugin
+```
+
+Then, in your project repository, once:
+
+```bash
+npx cheap-agent allow
+```
+
+**That's it.** Start `agy` in your project and delegate coding tasks as usual.
+
 ### You need
 
-- [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex)
+- [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex), or Google Antigravity (`agy`)
 - [Node.js](https://nodejs.org) 20+
 - An API key with a few dollars on it from one of the [supported providers](#supported-providers), or [Ollama](#ollama), local or cloud, or a local model with no key at all. A few dollars lasts hundreds of tasks.
 
@@ -126,7 +148,7 @@ It runs on macOS, Linux and Windows.
 | 2 | OpenRouter | [openrouter.ai/keys](https://openrouter.ai/keys) | Pick this if unsure. |
 | 3 | DeepSeek | [platform.deepseek.com](https://platform.deepseek.com) | |
 | 4 | Ollama | None for this machine; [ollama.com](https://ollama.com) for cloud | Local or cloud. Used by default when set up. [How](#ollama) |
-| 5 | Command Code | [commandcode.ai](https://commandcode.ai) | Needs a plan with API access. |
+| 5 | Command Code | [commandcode.ai](https://commandcode.ai) | API key via `login`, or authenticated `cmd` CLI (`commandcode_cli: true`). |
 | 6 | OpenCode Zen | [opencode.ai/zen](https://opencode.ai/zen) | Pay-as-you-go. |
 | 7 | Custom endpoint | Your own, if it needs one | Any OpenAI-compatible API. [How](#local-model-or-your-own-endpoint) |
 

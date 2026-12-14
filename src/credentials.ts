@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { chosenProvider, localServer, ollamaEndpoint } from "./config.js";
+import { chosenProvider, commandCodeCliConfigured, localServer, ollamaEndpoint } from "./config.js";
 
 /**
  * Credentials come only from saved logins in OpenCode's store, written by `cheapag login` (ADR-0004). The local
@@ -19,7 +19,7 @@ export const PROVIDERS = [
   { id: "local", label: "Custom endpoint" },
 ] as const;
 
-export type Provider = { provider: (typeof PROVIDERS)[number]["id"]; via: "login" | "config" };
+export type Provider = { provider: (typeof PROVIDERS)[number]["id"]; via: "login" | "config" | "cli" };
 
 export const LOGIN_COMMAND = "npx cheap-agent login";
 export const NO_PROVIDER = `FAIL reason: no worker provider; run ${LOGIN_COMMAND}`;
@@ -63,21 +63,32 @@ export const providerLabel = (id: Provider["provider"]) => PROVIDERS.find((p) =>
 /** Supported providers ready to use: saved logins, plus the config-based endpoints when the user set them up; in detection order. */
 export function usableProviders(): Provider["provider"][] {
   const saved = savedProviders();
-  return PROVIDERS.map((p) => p.id).filter((id) => (id === "local" ? localConfigured() : id === "ollama" ? ollamaConfigured() : saved.includes(id)));
+  return PROVIDERS.map((p) => p.id).filter((id) =>
+    id === "local" ? localConfigured()
+    : id === "ollama" ? ollamaConfigured()
+    : id === "commandcode" ? saved.includes(id) || commandCodeCliConfigured()
+    : saved.includes(id)
+  );
 }
 
 /**
  * The provider the worker uses: the one `cheapag provider` picked, while it is still set up; else Ollama (set up on
- * purpose, or OLLAMA_API_KEY set), else a configured custom endpoint, else the first saved login.
+ * purpose, or OLLAMA_API_KEY set), else a configured custom endpoint, else the first saved login, else configured cmd CLI.
  */
 export function detectProvider(): Provider | undefined {
   const chosen = PROVIDERS.find((p) => p.id === chosenProvider())?.id;
   const configBased = (id: Provider["provider"]) => id === "local" || id === "ollama";
-  if (chosen && usableProviders().includes(chosen)) return { provider: chosen, via: configBased(chosen) ? "config" : "login" };
+  const saved = savedProviders();
+  if (chosen && usableProviders().includes(chosen)) {
+    if (chosen === "commandcode" && !saved.includes("commandcode") && commandCodeCliConfigured()) return { provider: "commandcode", via: "cli" };
+    return { provider: chosen, via: configBased(chosen) ? "config" : "login" };
+  }
   if (ollamaConfigured()) return { provider: "ollama", via: "config" };
   if (localConfigured()) return { provider: "local", via: "config" };
-  const [first] = savedProviders();
-  return first && { provider: first, via: "login" };
+  const [first] = saved;
+  if (first) return { provider: first, via: "login" };
+  if (commandCodeCliConfigured()) return { provider: "commandcode", via: "cli" };
+  return undefined;
 }
 
 /** Strips key-shaped strings (OpenRouter's sk-or-v1-…, DeepSeek/OpenAI-style sk-…, Cheaper Inference's ci_live_…) from anything that leaves the process. */

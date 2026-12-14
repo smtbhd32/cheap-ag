@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { checkCmdCli, runCmdCliSession } from "./cmd-cli.js";
 import {
   loadConfig, localServer, ollamaConfig, ollamaEndpoint, privateHost, userConfigFile,
   OLLAMA_CLOUD_URL, OLLAMA_KEY_ENV, OLLAMA_LOCAL_URL, type LocalServer, type OllamaConfig,
@@ -91,6 +92,7 @@ export async function login(args: string[] = [], { setup = false }: { setup?: bo
     })),
     Math.max(0, PROVIDERS.findIndex((p) => p.id === current?.provider)),
   )];
+  let useCli = false;
   if (picked.id === "local") {
     if (flag) out("--preset does not apply to a local server: its model is asked for below");
     if (!(await localLogin(out))) return 1;
@@ -109,18 +111,34 @@ export async function login(args: string[] = [], { setup = false }: { setup?: bo
       return 1;
     }
 
-    // the bundled OpenCode prompts for the key with hidden input and saves it in its own credential store
-    const saved = spawnSync(opencodeBinary(), ["auth", "login", "--provider", picked.id], { stdio: "inherit", env: { ...process.env, OPENCODE_DB } });
-    if (saved.status !== 0 || !savedProviders().includes(picked.id)) {
-      out(`✗ ${picked.label} login was not saved; run ${LOGIN} to try again`);
-      return 1;
+    if (picked.id === "commandcode") {
+      const cli = await checkCmdCli();
+      if (cli.authenticated) {
+        const mode = await select("Command Code auth:", [
+          { label: "Use authenticated Command Code CLI (cmd)", hint: `(no extra API key needed; user ${cli.user ?? "authenticated"})` },
+          { label: "Enter Command Code Provider API key", hint: "(via OpenCode auth store)" },
+        ], 0);
+        useCli = mode === 0;
+      }
     }
-    if (!savePreset(picked.id, choice, out) || !dropLocal(out, picked.label)) return 1;
+
+    if (useCli) {
+      if (!setUserKey("commandcode_cli", true, out) || !savePreset(picked.id, choice, out) || !dropLocal(out, picked.label)) return 1;
+    } else {
+      if (picked.id === "commandcode") setUserKey("commandcode_cli", undefined, out);
+      // the bundled OpenCode prompts for the key with hidden input and saves it in its own credential store
+      const saved = spawnSync(opencodeBinary(), ["auth", "login", "--provider", picked.id], { stdio: "inherit", env: { ...process.env, OPENCODE_DB } });
+      if (saved.status !== 0 || !savedProviders().includes(picked.id)) {
+        out(`✗ ${picked.label} login was not saved; run ${LOGIN} to try again`);
+        return 1;
+      }
+      if (!savePreset(picked.id, choice, out) || !dropLocal(out, picked.label)) return 1;
+    }
   }
 
   // another provider set up earlier would otherwise keep winning: point the user config at the one just logged in to
   if (detectProvider()?.provider !== picked.id && !setUserKey("provider", picked.id, out)) return 1;
-  const provider: Provider = { provider: picked.id, via: picked.id === "local" || picked.id === "ollama" ? "config" : "login" };
+  const provider: Provider = { provider: picked.id, via: useCli ? "cli" : picked.id === "local" || picked.id === "ollama" ? "config" : "login" };
   const check = await liveCheck(provider);
   out(check.ok ? `✓ ${check.line}` : `✗ ${check.line}`);
   if (!check.ok) {
@@ -485,15 +503,23 @@ export async function liveCheck(provider: Provider): Promise<{ ok: boolean; line
     const model = route.implement;
     name = modelName(model);
     // with the route, OpenCode's config pins this model too (on OpenRouter: data collection denied)
-    const run = ensureOpencode(provider, dir, route).then((opencode) =>
-      runSession({
-        opencode,
-        directory: dir,
-        model: { providerID: model.providerID, id: model.id },
-        prompt: "Live check: reply with the single word OK. Do not use any tools.",
-        onEvent: () => {},
-      }),
-    );
+    const run = provider.via === "cli"
+      ? runCmdCliSession({
+          directory: dir,
+          model: { providerID: model.providerID, id: model.id, ...(model.variant && { variant: model.variant }) },
+          prompt: "Live check: reply with the single word OK. Do not use any tools.",
+          agent: "cheapag-research",
+          onEvent: () => {},
+        })
+      : ensureOpencode(provider, dir, route).then((opencode) =>
+          runSession({
+            opencode,
+            directory: dir,
+            model: { providerID: model.providerID, id: model.id },
+            prompt: "Live check: reply with the single word OK. Do not use any tools.",
+            onEvent: () => {},
+          }),
+        );
     // covers boot as well as the answer; on timeout, stopping OpenCode below ends the session, and login exits
     const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer within ${timeoutMs / 1000}s`)), timeoutMs)));
     const result = await Promise.race([run, timeout]);
@@ -555,6 +581,7 @@ async function register(out: (line?: string) => void, update = false): Promise<n
   const existing = runCli("claude", ["mcp", "get", "cheapag"], { encoding: "utf8" });
   if (!existing) {
     out(`Claude Code's CLI was not found. To add cheapag for all your projects, run:\n  ${manual}`);
+    out("For Google Antigravity, run:\n  npx cheap-agent install agy");
     return 0;
   }
   // only a user-scope entry counts: a local or project one doesn't cover "all your projects"

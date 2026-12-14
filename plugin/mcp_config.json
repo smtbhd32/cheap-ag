@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cheapag": {
+      "command": "npx",
+      "args": ["-y", "cheap-agent@1.5.1", "agy"]
+    }
+  }
+}
