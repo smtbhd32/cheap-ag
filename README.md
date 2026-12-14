@@ -119,10 +119,16 @@ Or install directly via Antigravity CLI:
 agy plugin install ./plugin
 ```
 
-Then, in your project repository, once:
+Then, in your project repository, once (or enable hands-free mode globally with `npx cheap-agent autopilot on`):
 
 ```bash
 npx cheap-agent allow
+```
+
+Toggle full autopilot (auto-start across all sessions, auto-allow new repos, auto edit guard, `takeover=self`):
+
+```bash
+npx cheap-agent autopilot on    # or `off` to restore manual allow/prompts; `agy plugin disable cheapag` disables plugin completely
 ```
 
 **That's it.** Start `agy` in your project and delegate coding tasks as usual.

@@ -219,3 +219,76 @@ test("Antigravity SessionStart, PreToolUse edit guard, and PostToolUse takeover 
   const winHooks = json(join(winStaged, "hooks.json"));
   expect(winHooks.cheapag.SessionStart[0].command).toBe(`node "${normalisePath(join(home, "config", "cheapag", "bin", "cheapag.cjs"))}" hook context agy`);
 });
+
+test("autopilot CLI toggles auto_allow + auto_guard cleanly and respects per-repo hook off overrides", async () => {
+  const repo = tempRepo();
+  onTestFinished(repo.cleanup);
+  const { home, env } = hermeticHome();
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const cfgPath = join(home, "config", "cheapag", "config.json");
+
+  // Enable autopilot in hermetic home
+  const onOut = execFileSync(process.execPath, [serverEntry, "autopilot", "on"], { env, encoding: "utf8" });
+  expect(onOut).toContain("Autopilot on for all sessions");
+  expect(json(cfgPath)).toMatchObject({ auto_allow: true, auto_guard: true, takeover: "self", on_blocked_command: "deny" });
+
+  // Edit guard automatically active in brand-new repo without running `hook on`
+  const big = Array.from({ length: 25 }, (_, i) => `line${i}`).join("\n");
+  const deny = spawnSync(process.execPath, [serverEntry, "hook", "guard"], {
+    cwd: repo.dir,
+    env,
+    input: JSON.stringify({ hookEventName: "PreToolUse", conversationId: "auto-1", cwd: repo.dir, toolCall: { id: "1", name: "write_file", args: { Path: "x.ts", Content: big } } }),
+    encoding: "utf8",
+  });
+  expect(JSON.parse(deny.stdout).decision).toBe("deny");
+
+  // User can turn off the guard per repo while autopilot stays on globally
+  execFileSync(process.execPath, [serverEntry, "hook", "off"], { cwd: repo.dir, env });
+  const allowOverride = spawnSync(process.execPath, [serverEntry, "hook", "guard"], {
+    cwd: repo.dir,
+    env,
+    input: JSON.stringify({ hookEventName: "PreToolUse", conversationId: "auto-1", cwd: repo.dir, toolCall: { id: "2", name: "write_file", args: { Path: "x.ts", Content: big } } }),
+    encoding: "utf8",
+  });
+  expect(JSON.parse(allowOverride.stdout)).toEqual({});
+
+  // auto_allow rejects repo-level config spoofing
+  writeFileSync(join(repo.dir, "cheapag.json"), JSON.stringify({ auto_allow: true }));
+  const { loadConfig } = await import("../src/config.js");
+  expect(() => loadConfig(repo.dir)).toThrow(/auto_allow can only be set/);
+  rmSync(join(repo.dir, "cheapag.json"));
+
+  // auto_allow auto-consents fresh repo without prior `cheapag allow` via MCP
+  mkdirSync(join(home, "config", "cheapag"), { recursive: true });
+  const fakeCmdDir = mkdtempSync(join(tmpdir(), "cheapag-auto-cmd-"));
+  onTestFinished(() => rmSync(fakeCmdDir, { recursive: true, force: true }));
+  const fakeBin = join(fakeCmdDir, "cmd");
+  writeFileSync(fakeBin, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.includes("status") && args.includes("--json")) { console.log(JSON.stringify({ authenticated: true, version: "1.96.1" })); process.exit(0); }
+console.log(JSON.stringify({ type: "event", event: { type: "turn_start", turnNumber: 1, sessionId: "s-auto" } }));
+console.log(JSON.stringify({ type: "result", subtype: "success", sessionId: "s-auto", finalText: "\`\`\`cheapag-research\\nstatus: answer\\nconfidence: high\\nrefs: README.md:1\\nanswer:\\nautopilot works\\n\`\`\`" }));
+`);
+  const { chmodSync } = await import("node:fs");
+  chmodSync(fakeBin, 0o755);
+
+  const server = await startServer({
+    cwd: repo.dir,
+    args: ["agy"],
+    env: { CHEAPAG_CMD_BIN: fakeBin, CHEAPAG_CMD_CLI: "1" },
+  });
+  onTestFinished(server.close);
+  // Seed autopilot on inside startServer's own home
+  mkdirSync(join(server.home, "config", "cheapag"), { recursive: true });
+  writeFileSync(join(server.home, "config", "cheapag", "config.json"), JSON.stringify({ provider: "commandcode", commandcode_cli: true, auto_allow: true, auto_guard: true, takeover: "self" }));
+  const { callText } = await import("./harness.js");
+  const ans = await callText(server.client, "research", { question: "what is README?", root: repo.dir });
+  expect(ans.split("\n")[0]).toMatch(/^ANSWER r\w+ /);
+  expect(existsSync(join(repo.dir, ".cheapag", "consent.json"))).toBe(true);
+
+  // Autopilot off restores manual defaults
+  const offOut = execFileSync(process.execPath, [serverEntry, "autopilot", "off"], { env, encoding: "utf8" });
+  expect(offOut).toContain("Autopilot off");
+  expect(json(cfgPath)).toMatchObject({ auto_allow: false, auto_guard: false, takeover: "ask", on_blocked_command: "ask" });
+});
+

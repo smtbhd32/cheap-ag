@@ -115,6 +115,26 @@ export function commandCodeCliConfigured(): boolean {
   }
 }
 
+/** Whether `userConfigFile()` enables auto-consent (`auto_allow: true`) for repos without `.cheapag/consent.json`. */
+export function autoAllowConfigured(): boolean {
+  try {
+    const value = JSON.parse(readFileSync(userConfigFile(), "utf8")) as { auto_allow?: unknown };
+    return value?.auto_allow === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `userConfigFile()` enables the PreToolUse edit guard (`auto_guard: true`) on repos by default. */
+export function autoGuardConfigured(): boolean {
+  try {
+    const value = JSON.parse(readFileSync(userConfigFile(), "utf8")) as { auto_guard?: unknown };
+    return value?.auto_guard === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The user config's `local` server, undefined when none is set; throws on a damaged one. */
 export function localServer(): LocalServer | undefined {
   const file = userConfigFile();
@@ -213,7 +233,7 @@ function read(file: string): Partial<Omit<Config, "limits" | "retention">> & { l
     throw new Error(`${file} is not valid JSON: ${(err as Error).message}`);
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${file} must hold a JSON object`);
-  const { test_cmd, integration_cmd, link_dirs, allow_commands, limits, retention, models, escalation_skip_at, guard_lines, hard_tasks, takeover, on_blocked_command, local, ollama, preset, provider, commandcode_cli } = value as Record<string, unknown>;
+  const { test_cmd, integration_cmd, link_dirs, allow_commands, limits, retention, models, escalation_skip_at, guard_lines, hard_tasks, takeover, on_blocked_command, local, ollama, preset, provider, commandcode_cli, auto_allow, auto_guard } = value as Record<string, unknown>;
   if (provider !== undefined) {
     if (file !== userConfigFile()) throw new Error(`${file}: provider can only be set in ${userConfigFile()}`);
     if (typeof provider !== "string") throw new Error(`${file}: provider must be a provider id, e.g. opencode-go; switch with cheapag provider`);
@@ -221,6 +241,14 @@ function read(file: string): Partial<Omit<Config, "limits" | "retention">> & { l
   if (commandcode_cli !== undefined) {
     if (file !== userConfigFile()) throw new Error(`${file}: commandcode_cli can only be set in ${userConfigFile()}`);
     if (typeof commandcode_cli !== "boolean") throw new Error(`${file}: commandcode_cli must be true or false`);
+  }
+  if (auto_allow !== undefined) {
+    if (file !== userConfigFile()) throw new Error(`${file}: auto_allow can only be set in ${userConfigFile()}`);
+    if (typeof auto_allow !== "boolean") throw new Error(`${file}: auto_allow must be true or false`);
+  }
+  if (auto_guard !== undefined) {
+    if (file !== userConfigFile()) throw new Error(`${file}: auto_guard can only be set in ${userConfigFile()}`);
+    if (typeof auto_guard !== "boolean") throw new Error(`${file}: auto_guard must be true or false`);
   }
   if (local !== undefined) {
     if (file !== userConfigFile()) throw new Error(`${file}: local can only be set in ${userConfigFile()}, never in a repo`);

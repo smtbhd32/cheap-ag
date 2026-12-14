@@ -217,6 +217,38 @@ export async function installCli(args: string[]): Promise<number> {
   return (await installAgyPlugin(out, { configureCmd: !noCmd })) ? 0 : 1;
 }
 
+/** CLI handler for `cheapag autopilot [on | off]`: toggles full hands-free mode (`auto_allow`, `auto_guard`, `takeover: "self"`, `on_blocked_command: "deny"`). */
+export function autopilotCli(args: string[]): number {
+  const out = (line = "") => process.stdout.write(line + "\n");
+  const file = userConfigFile();
+  const readCfg = () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}) as Record<string, unknown>;
+  if (!args.length || args[0] === "status") {
+    const cfg = readCfg();
+    const on = cfg.auto_allow === true && cfg.auto_guard === true && cfg.takeover === "self";
+    out(`Autopilot: ${on ? "on" : "off"} (auto_allow=${Boolean(cfg.auto_allow)}, auto_guard=${Boolean(cfg.auto_guard)}, takeover=${String(cfg.takeover ?? "ask")}, on_blocked_command=${String(cfg.on_blocked_command ?? "ask")})`);
+    out("Usage: cheapag autopilot [on | off]  (or `agy plugin disable cheapag` to turn off the whole plugin)");
+    return 0;
+  }
+  const mode = args[0];
+  if (args.length > 1 || (mode !== "on" && mode !== "off")) {
+    out("✗ usage: cheapag autopilot [on | off]");
+    return 1;
+  }
+  const cfg = readCfg();
+  mkdirSync(dirname(file), { recursive: true });
+  if (mode === "on") {
+    writeFileSync(file, JSON.stringify({ ...cfg, auto_allow: true, auto_guard: true, takeover: "self", on_blocked_command: "deny" }, null, 2) + "\n");
+    if (which("agy")) runCli("agy", ["plugin", "enable", "cheapag"], { encoding: "utf8" });
+    out("✓ Autopilot on for all sessions: auto_allow=true, auto_guard=true, takeover=self, on_blocked_command=deny");
+    out("  Per-repo turn-off: npx cheap-agent hook off  |  Full off: npx cheap-agent autopilot off && agy plugin disable cheapag");
+  } else {
+    writeFileSync(file, JSON.stringify({ ...cfg, auto_allow: false, auto_guard: false, takeover: "ask", on_blocked_command: "ask" }, null, 2) + "\n");
+    out("✓ Autopilot off: restored manual allow (`npx cheap-agent allow`), default edit guard off, takeover=ask, on_blocked_command=ask");
+    out("  To also disable Antigravity auto-start: agy plugin disable cheapag");
+  }
+  return 0;
+}
+
 /** A `node` on PATH resolving to this same binary (e.g. Homebrew's bin symlink) survives upgrades; the versioned execPath doesn't. */
 export function stableNode() {
   const self = realpathSync(process.execPath);

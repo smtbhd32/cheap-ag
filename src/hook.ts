@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
-import { loadConfig, userConfigFile } from "./config.js";
+import { autoGuardConfigured, loadConfig, userConfigFile } from "./config.js";
 import { projectRoot } from "./workspace.js";
 
 const USAGE = "usage: cheapag hook [on | off]";
@@ -39,8 +39,20 @@ const DESKTOP_TOOL = "mcp__ccd_";
 const OUTSIDE_EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]);
 const READ_PARTS = ["git diff", "git log", "git show", "git status", "cat", "head", "tail", "ls", "grep", "rg", "wc", "find", "pwd", "echo"];
 
-/** Presence of this file under `.cheapag/` turns the guard on for the repo; it ships off (spec A6). */
+/** Presence of `.cheapag/hook.json` (unless `{"on": false}`) turns the guard on; user `auto_guard: true` flips default to on. */
 const flag = (root: string) => join(root, ".cheapag", "hook.json");
+function guardEnabled(root: string): boolean {
+  const f = flag(root);
+  if (existsSync(f)) {
+    try {
+      const parsed = JSON.parse(readFileSync(f, "utf8")) as { on?: unknown };
+      return parsed.on !== false;
+    } catch {
+      return true;
+    }
+  }
+  return autoGuardConfigured();
+}
 
 /**
  * `cheapag hook [on|off]`: the user-only `/cheapag:hook` toggles the edit guard for the current repo; no argument
@@ -67,14 +79,19 @@ export function hook(args: string[]): number | Promise<number> {
   if (args[0] === "on") {
     mkdirSync(join(root, ".cheapag"), { recursive: true });
     writeFileSync(flag(root), JSON.stringify({ on: true }) + "\n");
-  } else if (args[0] === "off") rmSync(flag(root), { force: true });
+  } else if (args[0] === "off") {
+    if (autoGuardConfigured()) {
+      mkdirSync(join(root, ".cheapag"), { recursive: true });
+      writeFileSync(flag(root), JSON.stringify({ on: false }) + "\n");
+    } else rmSync(flag(root), { force: true });
+  }
   let lines: number | string;
   try {
     lines = loadConfig(root).guard_lines;
   } catch (err) {
     lines = `? (${(err as Error).message})`;
   }
-  out(existsSync(flag(root))
+  out(guardEnabled(root)
     ? `✓ edit guard on for ${root}: an edit over ${lines} changed lines, a 3rd edit to one file in a turn, or a Bash command writing a file is denied with a pointer to delegate (.plan/ is exempt). CHEAPAG_ALLOW_EDITS=1 bypasses it.`
     : `✓ edit guard off for ${root}: Claude's edits are not limited.`);
   return 0;
@@ -451,7 +468,7 @@ function check(input: Input): string | undefined {
   if (input.tool_name === "apply_patch") return typeof tool.command === "string" ? patchCheck(input.cwd, tool.command, input) : undefined;
   if (typeof tool.file_path !== "string") return;
   const root = projectRoot(input.cwd);
-  if (!existsSync(flag(root))) return;
+  if (!guardEnabled(root)) return;
   const file = resolve(input.cwd, tool.file_path);
   if (isPlan(root, file)) return; // Claude must be able to write plans of any size
   const limit = loadConfig(root).guard_lines;
@@ -519,7 +536,7 @@ function patchEdits(patch: string): { path: string; lines: number }[] {
 /** Each file in a Codex patch goes through the Edit/Write rules; a malformed patch yields no files and is allowed. */
 function patchCheck(cwd: string, patch: string, input: Input): string | undefined {
   const root = projectRoot(cwd);
-  if (!existsSync(flag(root))) return;
+  if (!guardEnabled(root)) return;
   const edits = patchEdits(patch);
   if (!edits.length) return;
   const limit = loadConfig(root).guard_lines;
@@ -578,7 +595,7 @@ function outside(root: string, cwd: string, tool: Record<string, unknown> | unde
 
 /** A Bash command is denied when it writes a file inside the repo (any size: the lines can't be counted), unless the file is a plan. */
 function bashCheck(cwd: string, command: string): string | undefined {  const root = projectRoot(cwd);
-  if (!existsSync(flag(root))) return;
+  if (!guardEnabled(root)) return;
   const targets: string[] = [];
   for (const re of BASH_WRITES) for (const m of command.matchAll(re)) if (m.groups?.path) targets.push(m.groups.path);
   const inRepo = (p: string) => { const abs = resolve(cwd, p); return abs.startsWith(root + sep) && !isPlan(root, abs); };

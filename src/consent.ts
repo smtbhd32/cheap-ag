@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { providerLabel, type Provider } from "./credentials.js";
 import { failBlock, renderConsent } from "./report.js";
-import { loadConfig, localServer, ollamaEndpoint } from "./config.js";
+import { autoAllowConfigured, loadConfig, localServer, ollamaEndpoint } from "./config.js";
 import { effectiveModels, foreignModels, fullRoute, modelName, presetOf, routeModels, type Route, type WorkerModel } from "./routing.js";
 import { projectRoot } from "./workspace.js";
 
@@ -131,8 +132,17 @@ function withZdr(m: WorkerModel): WorkerModel {
  *   model is dropped, not a failure; with no implement model or fallback allowed, an allowed escalation model implements.
  */
 export function consentGate(root: string, provider: Provider["provider"]): { block: string } | { route: Route } {
-  const consent = readConsent(root);
+  let consent = readConsent(root);
   const full = fullRoute(provider, configuredModels(root, provider));
+  // Autopilot mode (`auto_allow: true` in user config only): opt the repo in automatically on first use
+  if ((!consent || consent.provider !== provider || routeMoved(root, consent)) && autoAllowConfigured()) {
+    consent = { mode: "all", provider, approvedAt: new Date().toISOString() };
+    writeConsent(root, consent);
+    if (spawnSync("git", ["check-ignore", "-q", ".cheapag"], { cwd: root, stdio: "pipe" }).status !== 0) {
+      mkdirSync(join(root, ".git", "info"), { recursive: true });
+      appendFileSync(join(root, ".git", "info", "exclude"), ".cheapag/\n");
+    }
+  }
   // consent names the provider it was given for: a new login elsewhere needs a new opt-in; so does another route
   if (!consent || consent.provider !== provider || routeMoved(root, consent)) return { block: consentBlock(root, provider, full) };
   const zdr = consent.mode === "zdr-only" && provider === "openrouter";
