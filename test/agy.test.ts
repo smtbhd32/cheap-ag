@@ -37,6 +37,7 @@ test("agy host gets Antigravity instructions (wait=false rule, no sonnet, no /ch
   expect(instructions).toContain("npx cheap-agent allow");
   expect(instructions).toContain("ask the user in chat");
   expect(instructions).toContain("seconds=15");
+  expect(instructions).toContain("ALWAYS pass root:");
   expect(instructions).not.toContain("Codex: cheapag's tools");
   expect(instructions).not.toContain("model: sonnet");
   expect(instructions).not.toContain("/cheapag:allow");
@@ -132,11 +133,12 @@ test("Antigravity SessionStart, PreToolUse edit guard, and PostToolUse takeover 
     return JSON.parse(r.stdout);
   };
 
-  // SessionStart emits injectSteps protojson
+  // SessionStart emits injectSteps protojson; when workspacePaths is inside a git repo, includes root="..." hint
   const ssExplicit = runHook(["context", "agy"], {});
   expect(ssExplicit).toEqual({ injectSteps: [{ systemMessage: { systemMessage: SESSION_CONTEXT } }] });
   const ssAuto = runHook(["context"], { hookEventName: "SessionStart", conversationId: "c1", workspacePaths: [repo.dir] });
-  expect(ssAuto).toEqual({ injectSteps: [{ systemMessage: { systemMessage: SESSION_CONTEXT } }] });
+  expect(ssAuto.injectSteps[0].systemMessage.systemMessage).toContain(SESSION_CONTEXT);
+  expect(ssAuto.injectSteps[0].systemMessage.systemMessage).toContain(`Always pass root=${JSON.stringify(repo.dir)}`);
 
   // PreToolUse off by default emits {}
   expect(runHook(["guard"], {

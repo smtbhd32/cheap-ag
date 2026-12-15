@@ -37,7 +37,7 @@ const CHAT_ASK_RULE = "After a FAIL, PARTIAL or TIMEOUT, ask the user in chat wh
  * so the usage rules travel with the server and nobody edits CLAUDE.md. Claude Code cuts them at 4,096 characters.
  */
 export const instructions = (hard: HardTasks = "delegate", takeover: TakeOver = "ask", host: Host = "claude") => `Cheap Agent: a cheap worker writes code; you plan and review. The user pays your tokens, not the worker's.
-${host === "codex" ? "Codex: cheapag's tools (delegate, research, jobs, reply, land, ping) may be hidden until you search for them; search for them before reading or editing code.\n" : ""}Send every code change to delegate, including small, mechanical, "quick" or multi-file ones. One call: delegate(task: "<what to change, which files, how to check>"). Edit yourself only if asked, or to fix one line after a result. Bash file writes (heredocs, redirects, sed -i) are editing too. Write details as - bullets or prose: numbered/lettered items count as separate changes; three or more are refused. One request's changes to the same files: one delegate task, as - bullets; separate calls only for other files, which run in parallel.
+${host === "codex" ? "Codex: cheapag's tools (delegate, research, jobs, reply, land, ping) may be hidden until you search for them; search for them before reading or editing code.\n" : host === "agy" ? "Antigravity: ALWAYS pass root: \"<absolute path to git repository>\" to delegate, research, jobs, reply, and land (the plugin server's cwd is not the workspace).\n" : ""}Send every code change to delegate, including small, mechanical, "quick" or multi-file ones. One call: delegate(task: "<what to change, which files, how to check>"). Edit yourself only if asked, or to fix one line after a result. Bash file writes (heredocs, redirects, sed -i) are editing too. Write details as - bullets or prose: numbered/lettered items count as separate changes; three or more are refused. One request's changes to the same files: one delegate task, as - bullets; separate calls only for other files, which run in parallel.
 ${DIFFICULTY_HINT}${HARD_RULE[hard]}
 ${REVIEW_RULE} ${host !== "claude" && takeover === "ask" ? CHAT_ASK_RULE : TAKE_OVER_RULE[takeover]}
 ${VERIFY_RULE}
@@ -132,7 +132,15 @@ export async function serve(host: Host = "claude") {
    * repository), recovered and cleaned on its first use. Everything the call does goes through this one path.
    */
   const repoFor = (root?: string) => {
-    const dir = callRoot(root);
+    let dir: string;
+    try {
+      dir = callRoot(root);
+    } catch (err) {
+      if (root === undefined && host === "agy") {
+        throw new Error(`pass root="<absolute path to the git repository>" (${(err as Error).message})`);
+      }
+      throw err;
+    }
     prepare(dir);
     return dir;
   };

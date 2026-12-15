@@ -136,7 +136,7 @@ function codexHost(raw?: unknown): boolean {
  */
 async function context(host?: "claude" | "codex" | "agy"): Promise<number> {
   let stdinJson: unknown;
-  if (!host && !process.stdin.isTTY) {
+  if (!process.stdin.isTTY) {
     try {
       const raw = readFileSync(0, "utf8").trim();
       if (raw) stdinJson = JSON.parse(raw);
@@ -147,8 +147,19 @@ async function context(host?: "claude" | "codex" | "agy"): Promise<number> {
   const target = host ?? (isAgyPayload(stdinJson) ? "agy" : codexHost(stdinJson) ? "codex" : "claude");
   const latest = await newerVersion();
   if (target === "agy") {
-    const notice = latest && `Cheap Agent ${latest} is available (you have ${INSTALLED}). Update: npx cheap-agent@latest`;
-    const msg = notice ? `${SESSION_CONTEXT} ${notice}` : SESSION_CONTEXT;
+    const r = (stdinJson && typeof stdinJson === "object" ? stdinJson : {}) as { cwd?: unknown; workspacePaths?: unknown };
+    const agyCwd = typeof r.cwd === "string" ? r.cwd : Array.isArray(r.workspacePaths) && typeof r.workspacePaths[0] === "string" ? r.workspacePaths[0] : undefined;
+    let gitRoot: string | undefined;
+    if (agyCwd) {
+      try { gitRoot = projectRoot(agyCwd); } catch {}
+    }
+    const rootHint = gitRoot
+      ? ` Always pass root=${JSON.stringify(gitRoot)} to delegate, research, jobs, reply, and land.`
+      : agyCwd
+      ? ` Always pass root="<absolute path to target git repo>" (workspace ${agyCwd} is not inside a git repo).`
+      : "";
+    const notice = latest && ` Cheap Agent ${latest} is available (you have ${INSTALLED}). Update: npx cheap-agent@latest`;
+    const msg = `${SESSION_CONTEXT}${rootHint}${notice ?? ""}`;
     process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: msg } }] }) + "\n");
     return 0;
   }
