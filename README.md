@@ -173,14 +173,15 @@ On this machine's endpoint one model implements and researches. If `models` in a
 
 ## Commands
 
-| Claude Code | Codex | What it does |
-|---|---|---|
-| `/cheapag:allow` | `$cheapag:allow` | Your OK to send this project's code to the cheap model. Once per project. |
-| `/cheapag:status` | `$cheapag:status` | Recent jobs, and what the cheap model has cost you. |
-| `/cheapag:hook on` | `$cheapag:hook on` | No more "I'll just do it myself": your frontier model *must* hand code changes to the cheap model. |
-| `/cheapag:clean` | `$cheapag:clean` | Tidy up old job folders. |
-| `/cheapag:model` | `$cheapag:model` | Pick the worker's main and fallback models, each with an effort. |
-| `/cheapag:provider` | `$cheapag:provider` | Switch to another provider you've already logged in to, with no key prompt. This project's consent moves with it, and you see what it now covers. If the new provider fails its check, nothing changes. Add a new provider with `npx cheap-agent login`. |
+| Claude Code | Codex | Antigravity (`npx cheap-agent ...`) | What it does |
+|---|---|---|---|
+| `/cheapag:allow` | `$cheapag:allow` | `allow` | Your OK to send this project's code to the cheap model. Once per project (automatic with `auto_allow: true`). |
+| `/cheapag:status` | `$cheapag:status` | `status` | Recent jobs, and what the cheap model has cost you. |
+| `/cheapag:hook on` | `$cheapag:hook on` | `hook on` | No more "I'll just do it myself": your frontier model *must* hand code changes to the cheap model. |
+| `/cheapag:clean` | `$cheapag:clean` | `clean` | Tidy up old job folders. |
+| `/cheapag:model` | `$cheapag:model` | `model` | Pick the worker's main and fallback models, each with an effort. |
+| `/cheapag:provider` | `$cheapag:provider` | `provider` | Switch to another provider you've already logged in to, with no key prompt. This project's consent moves with it, and you see what it now covers. If the new provider fails its check, nothing changes. Add a new provider with `npx cheap-agent login`. |
+| — | — | `autopilot [on\|off]` | Toggle hands-free defaults globally (`auto_allow`, `auto_guard`, `takeover: "self"`, `on_blocked_command: "deny"`). |
 
 While a job runs, Claude Code shows the worker's latest step under the tool call, and Codex shows it each time it checks in (about every 15 seconds). To follow every step in a second terminal, run `npx cheap-agent watch`.
 
@@ -196,6 +197,8 @@ Optional. Put a `cheapag.json` in a project:
 | `limits.repro_by_turns` | `30` | A bug-fix step that has edited nothing by this model round is stopped early (×2 medium, ×3 hard). The default lands past the 25-round cap, so by default the worker runs to its cap; set it lower to stop sooner. |
 | `models` | from setup | Which cheap models to use. Switch with `npx cheap-agent login --preset strongest`. |
 | `retention` | `{ "unlanded_worktree_days": 2, "job_log_days": 7 }` | Days cleanup keeps an unlanded worktree and a job's log folder. It runs at server start and every hour. |
+
+User-level only (`~/.config/cheapag/config.json`, rejected in repo `cheapag.json`): `commandcode_cli` (`true` uses authenticated `cmd` CLI without OpenCode), `auto_allow` (`true` auto-consents repos on first use), and `auto_guard` (`true` enables the edit guard across repos unless disabled per repo via `hook off`).
 
 ## Local model or your own endpoint
 
@@ -326,4 +329,11 @@ In Codex:
 
 ```bash
 codex plugin remove cheapag@cheap-agent
+```
+
+In Antigravity (`agy`):
+
+```bash
+agy plugin disable cheapag     # turn off across new sessions
+agy plugin uninstall cheapag   # or remove ~/.gemini/config/plugins/cheapag
 ```
