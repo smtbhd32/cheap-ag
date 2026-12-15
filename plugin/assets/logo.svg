@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Command Code Bridge">
+  <rect x="12" y="12" width="104" height="104" rx="22" fill="#182235" stroke="#4F8CFF" stroke-width="4"/>
+  <path d="M36 46 L52 64 L36 82" fill="none" stroke="#6CE5B1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M58 82 L76 82" fill="none" stroke="#6CE5B1" stroke-width="7" stroke-linecap="round"/>
+  <path d="M76 46 L94 64 L76 82" fill="none" stroke="#4F8CFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="92" cy="40" r="7" fill="#6CE5B1"/>
+</svg>

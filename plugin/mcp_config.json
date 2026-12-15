@@ -1,0 +1,52 @@
+{
+  "mcpServers": {
+    "bridge": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/mcp-server.mjs"
+      ],
+      "env": {
+        "CMD_BRIDGE_DATA_DIR": "${PLUGIN_DATA}"
+      },
+      "timeoutSeconds": 600,
+      "tools": {
+        "bridge_doctor": {
+          "eager": true
+        },
+        "bridge_list_models": {
+          "eager": true
+        },
+        "bridge_delegate": {
+          "eager": true
+        },
+        "bridge_task_status": {
+          "eager": true
+        },
+        "bridge_task_result": {
+          "eager": true
+        },
+        "bridge_task_diff": {
+          "eager": true
+        },
+        "bridge_verify": {
+          "eager": true
+        },
+        "bridge_land": {
+          "eager": true
+        },
+        "bridge_accept": {
+          "eager": true
+        },
+        "bridge_cancel": {
+          "eager": true
+        },
+        "bridge_retry": {
+          "eager": true
+        },
+        "bridge_cleanup": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

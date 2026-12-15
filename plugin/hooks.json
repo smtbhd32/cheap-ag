@@ -1,0 +1,36 @@
+{
+  "command-code-bridge-guards": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/hook.mjs session-start",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_command-code-bridge_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/hook.mjs pre-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_command-code-bridge_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/hook.mjs post-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

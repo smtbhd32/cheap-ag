@@ -1,0 +1,10 @@
+{
+  "allowGit": true,
+  "isolationMode": "git-worktree",
+  "allowUnisolatedWrites": false,
+  "defaultModel": "deepseek/deepseek-v4.1-flash",
+  "defaultMaxTurns": 35,
+  "defaultTimeoutSeconds": 300,
+  "defaultMaxRetries": 2,
+  "maxConcurrentTasks": 3
+}

@@ -1,0 +1,36 @@
+{
+  "allowGit": true,
+  "isolationMode": "auto",
+  "allowUnisolatedWrites": false,
+  "defaultModel": null,
+  "defaultEffort": null,
+  "defaultMaxTurns": 30,
+  "defaultTimeoutSeconds": 300,
+  "defaultMaxRetries": 2,
+  "maxConcurrentTasks": 3,
+  "modelCacheTtlMs": 300000,
+  "linkDirs": [
+    "node_modules",
+    ".venv",
+    "venv",
+    "vendor",
+    ".pnpm-store"
+  ],
+  "snapshotExcludeDirs": [
+    ".git",
+    ".hg",
+    ".svn",
+    ".commandcode",
+    ".agy-cmd-bridge",
+    "dist",
+    "build",
+    "target",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".next",
+    ".nuxt",
+    "coverage"
+  ],
+  "allowedProtectedFiles": []
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "command-code-bridge",
+  "displayName": "Command Code Bridge",
+  "version": "1.0.0",
+  "description": "Delegate coding, debugging, research, and testing tasks from Antigravity to isolated Command Code CLI sessions with independent verification.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check Command Code Bridge readiness and available models with bridge_doctor",
+    "Delegate a coding task to Command Code in an isolated workspace and independently verify it",
+    "List recent Command Code Bridge tasks and inspect any unverified diffs"
+  ],
+  "author": {
+    "name": "AGY Command Code Bridge Contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "command-code",
+    "delegation",
+    "orchestration",
+    "verification",
+    "isolation"
+  ]
+}
