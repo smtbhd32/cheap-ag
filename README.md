@@ -40,11 +40,6 @@
 
 Works in Claude Code, Codex, and Google Antigravity (`agy`). One setup covers them all.
 
-> **Fork branches (`smtbhd32/cheap-ag`):**
-> - **`agy-antigravity-port` (this branch):** Adds Google Antigravity (`agy`), authenticated `cmd` CLI mode (`via: "cli"`), complexity routing/fallbacks, and global autopilot alongside Claude Code & Codex.
-> - **`command-code-bridge-v1`:** Archived standalone v1.0.0 Antigravity plugin (`bridge_*` MCP server, Git + non-Git snapshot isolation).
-> - **`main`:** Unmodified upstream `muaaz9329/cheap-ag` baseline.
-
 ### Let agent install
 
 Copy this into Claude Code or Codex and let the agent take it from there. It asks what you want, sets things up, and gives you one command to run yourself, where you type your API key.
@@ -112,71 +107,28 @@ $cheapag:allow
 
 ### Google Antigravity (`agy`)
 
-> **Important:** The Antigravity (`agy`), `cmd` CLI (`via: "cli"`), and `autopilot` features live on this fork branch (`agy-antigravity-port`), not upstream npm `npx cheap-agent`.
-
-#### 1. Prerequisites
-
-- [Google Antigravity](https://antigravity.google) (`agy >= 1.5.30`, App, or IDE)
-- [Node.js](https://nodejs.org) `>= 20`
-- Git repository with at least one commit per target project (`git commit`)
-- Either an authenticated **Command Code CLI** (`cmd login`, verified via `cmd --no-auto-update status --json`) **or** an API key for another [supported provider](#supported-providers) (`node dist/index.js login`)
-
-#### 2. Clone, build, and install the fork plugin
+Install the Antigravity plugin (automatically uses your authenticated `cmd` CLI if no provider login is configured yet):
 
 ```bash
-git clone -b agy-antigravity-port https://github.com/smtbhd32/cheap-ag.git
-cd cheap-ag
-npm install
-npm run build
-node dist/index.js install agy
+npx cheap-agent install agy
 ```
 
-What `node dist/index.js install agy` does:
-- Stages the Antigravity bundle cleanly to `~/.gemini/config/plugins/cheapag` (preserving its directory inode across upgrades)
-- Installs a fast local fork CLI wrapper at `~/.config/cheapag/bin/cheapag.cjs`
-- Detects authenticated `cmd` CLI (`commandcode_cli: true`) and seeds open-source complexity/fallback models in `~/.config/cheapag/config.json` if no provider is configured yet
-- Validates the installed bundle with `agy plugin validate --strict`
-
-*(Alternative source install without copying: `agy plugin install ./plugin` — still run `npm run build` first so `dist/` exists.)*
-
-#### 3. Enable autopilot or manual per-repo consent, then verify and run
-
-- **Option A — Full hands-free autopilot across all repos (recommended for `agy`):**
-
-  ```bash
-  node ~/.config/cheapag/bin/cheapag.cjs autopilot on
-  ```
-
-  Enables `auto_allow: true` (auto-approves repos on first `delegate` / `research`), `auto_guard: true` (routes large/repeated edits through workers), `takeover: "self"`, and `on_blocked_command: "deny"`. Turn off anytime with `autopilot off`, pause per repo with `hook off`, or pause the whole plugin with `agy plugin disable cheapag`.
-
-- **Option B — Manual per-repo consent (inside each Git repository):**
-
-  ```bash
-  cd /path/to/your/git-repo
-  node ~/.config/cheapag/bin/cheapag.cjs allow
-  ```
-
-Verify setup and run in Antigravity:
+Or install directly via Antigravity CLI:
 
 ```bash
-agy plugin list --json
-agy plugin validate --strict ~/.gemini/config/plugins/cheapag
-node ~/.config/cheapag/bin/cheapag.cjs autopilot status
-node ~/.config/cheapag/bin/cheapag.cjs model --list
-cd /path/to/your/git-repo && node ~/.config/cheapag/bin/cheapag.cjs status
+agy plugin install ./plugin
 ```
 
-Then start `agy` in your project and ask for coding tasks as usual. If you start `agy` in a parent directory containing multiple repos (e.g., `~/Documents`), pass `root: "/absolute/path/to/your/git-repo"` when invoking `cheapag` tools (`delegate`, `research`, `jobs`, `reply`, `land`, `ping`). While a job runs, watch live progress in a second terminal:
+Then, in your project repository, once (or enable hands-free mode globally with `npx cheap-agent autopilot on`):
 
 ```bash
-cd /path/to/your/git-repo
-node ~/.config/cheapag/bin/cheapag.cjs watch
+npx cheap-agent allow
 ```
 
-Run the fork test suite (`39` automated test files; `test/live.test.ts` skips unless `CHEAPAG_LIVE=1`):
+Toggle full autopilot (auto-start across all sessions, auto-allow new repos, auto edit guard, `takeover=self`):
 
 ```bash
-npm test
+npx cheap-agent autopilot on    # or `off` to restore manual allow/prompts; `agy plugin disable cheapag` disables plugin completely
 ```
 
 **That's it.** Start `agy` in your project and delegate coding tasks as usual.
@@ -221,16 +173,15 @@ On this machine's endpoint one model implements and researches. If `models` in a
 
 ## Commands
 
-| Claude Code | Codex | Antigravity (`node ~/.config/cheapag/bin/cheapag.cjs ...`) | What it does |
+| Claude Code | Codex | Antigravity (`npx cheap-agent ...`) | What it does |
 |---|---|---|---|
 | `/cheapag:allow` | `$cheapag:allow` | `allow` | Your OK to send this project's code to the cheap model. Once per project (automatic with `auto_allow: true`). |
-| `/cheapag:status` | `$cheapag:status` | `status` | Recent jobs, consent state, and what the cheap model has cost you. |
-| `/cheapag:hook on` | `$cheapag:hook on` | `hook on` (`hook off`) | Enforce delegating large/repeated code edits to the cheap model (`hook off` overrides `auto_guard: true` for that repo). |
+| `/cheapag:status` | `$cheapag:status` | `status` | Recent jobs, and what the cheap model has cost you. |
+| `/cheapag:hook on` | `$cheapag:hook on` | `hook on` | No more "I'll just do it myself": your frontier model *must* hand code changes to the cheap model. |
 | `/cheapag:clean` | `$cheapag:clean` | `clean` | Tidy up old job folders. |
 | `/cheapag:model` | `$cheapag:model` | `model` | Pick the worker's main and fallback models, each with an effort. |
-| `/cheapag:provider` | `$cheapag:provider` | `provider` | Switch to another provider you've already logged in to, with no key prompt. This project's consent moves with it, and you see what it now covers. If the new provider fails its check, nothing changes. Add a new provider with `login`. |
-| — | — | `autopilot [on\|off\|status]` | Toggle hands-free defaults globally (`auto_allow`, `auto_guard`, `takeover: "self"`, `on_blocked_command: "deny"`). |
-| — | — | `watch` | Stream live worker steps and verdicts from a second terminal inside your repo. |
+| `/cheapag:provider` | `$cheapag:provider` | `provider` | Switch to another provider you've already logged in to, with no key prompt. This project's consent moves with it, and you see what it now covers. If the new provider fails its check, nothing changes. Add a new provider with `npx cheap-agent login`. |
+| — | — | `autopilot [on\|off]` | Toggle hands-free defaults globally (`auto_allow`, `auto_guard`, `takeover: "self"`, `on_blocked_command: "deny"`). |
 
 While a job runs, Claude Code shows the worker's latest step under the tool call, and Codex shows it each time it checks in (about every 15 seconds). To follow every step in a second terminal, run `npx cheap-agent watch`.
 
@@ -380,16 +331,9 @@ In Codex:
 codex plugin remove cheapag@cheap-agent
 ```
 
-In Antigravity (`agy`), update from your fork checkout and re-stage:
+In Antigravity (`agy`):
 
 ```bash
-git pull && npm install && npm run build && node dist/index.js install agy
-```
-
-Disable or uninstall in Antigravity (`agy`):
-
-```bash
-node ~/.config/cheapag/bin/cheapag.cjs autopilot off   # keep plugin, disable auto_allow & auto_guard
-agy plugin disable cheapag                              # turn off across new sessions
-agy plugin uninstall cheapag                            # remove ~/.gemini/config/plugins/cheapag
+agy plugin disable cheapag     # turn off across new sessions
+agy plugin uninstall cheapag   # or remove ~/.gemini/config/plugins/cheapag
 ```
