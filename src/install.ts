@@ -127,7 +127,9 @@ export function writeAgyPlugin(
   const ref = platform === "win32" ? `node "${normalisePath(launcher)}"` : `node '${launcher}'`;
 
   const plugin = join(pluginsDir, "cheapag");
-  rmSync(plugin, { recursive: true, force: true });
+  // Preserve the plugin directory inode so any already-running MCP process keeps a valid cwd
+  mkdirSync(plugin, { recursive: true });
+  for (const name of readdirSync(plugin)) rmSync(join(plugin, name), { recursive: true, force: true });
   cpSync(PLUGIN_SRC, plugin, { recursive: true });
   // Keep only Antigravity-native plugin files so `agy plugin validate --strict` stays warning-free
   for (const drop of [".mcp.json", "codex.mcp.json", ".claude-plugin", ".codex-plugin", "hooks"]) {

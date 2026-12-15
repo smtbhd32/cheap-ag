@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
-import { autoGuardConfigured, loadConfig, userConfigFile } from "./config.js";
+import { autoAllowConfigured, autoGuardConfigured, loadConfig, userConfigFile } from "./config.js";
 import { projectRoot } from "./workspace.js";
 
 const USAGE = "usage: cheapag hook [on | off]";
@@ -158,8 +158,9 @@ async function context(host?: "claude" | "codex" | "agy"): Promise<number> {
       : agyCwd
       ? ` Always pass root="<absolute path to target git repo>" (workspace ${agyCwd} is not inside a git repo).`
       : "";
+    const autoHint = autoAllowConfigured() ? " Auto-allow is enabled; call delegate or research directly without asking for allow." : "";
     const notice = latest && ` Cheap Agent ${latest} is available (you have ${INSTALLED}). Update: npx cheap-agent@latest`;
-    const msg = `${SESSION_CONTEXT}${rootHint}${notice ?? ""}`;
+    const msg = `${SESSION_CONTEXT}${rootHint}${autoHint}${notice ?? ""}`;
     process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: msg } }] }) + "\n");
     return 0;
   }

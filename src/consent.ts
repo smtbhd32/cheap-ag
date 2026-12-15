@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { providerLabel, type Provider } from "./credentials.js";
 import { failBlock, renderConsent } from "./report.js";
@@ -74,8 +75,16 @@ export function routeMoved(root: string, consent: Consent) {
   return !!models && !!consent.route && String(consent.route) !== String(routeNames(fullRoute(consent.provider, models)));
 }
 
+function safeCwd(): string {
+  try {
+    return process.cwd();
+  } catch {
+    return homedir();
+  }
+}
+
 /** `preset=` for ping and status: the preset the effective `models` here match (the repo's config too, inside one). */
-export function presetHere(provider: Provider["provider"], cwd = process.cwd()) {
+export function presetHere(provider: Provider["provider"], cwd = safeCwd()) {
   let root = cwd;
   try {
     root = projectRoot(root);
@@ -87,7 +96,7 @@ export function presetHere(provider: Provider["provider"], cwd = process.cwd()) 
  * Issue #27: a `models.*` entry naming another provider is silently ignored by `fullRoute`, so a job runs on something
  * else than the config says. Say it, and name the model the worker actually runs.
  */
-export function modelWarnings(provider: Provider["provider"], root = process.cwd()): string[] {
+export function modelWarnings(provider: Provider["provider"], root = safeCwd()): string[] {
   try {
     const models = configuredModels(root, provider) ?? {};
     const route = fullRoute(provider, models);

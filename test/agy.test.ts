@@ -283,10 +283,34 @@ console.log(JSON.stringify({ type: "result", subtype: "success", sessionId: "s-a
   // Seed autopilot on inside startServer's own home
   mkdirSync(join(server.home, "config", "cheapag"), { recursive: true });
   writeFileSync(join(server.home, "config", "cheapag", "config.json"), JSON.stringify({ provider: "commandcode", commandcode_cli: true, auto_allow: true, auto_guard: true, takeover: "self" }));
+  // Before research/delegate creates consent.json, status reports auto-allow enabled when auto_allow=true
+  mkdirSync(join(home, "config", "cheapag"), { recursive: true });
+  writeFileSync(join(home, "config", "cheapag", "config.json"), JSON.stringify({ provider: "commandcode", commandcode_cli: true, auto_allow: true, auto_guard: true, takeover: "self" }));
+  const statusOut = execFileSync(process.execPath, [serverEntry, "status"], { cwd: repo.dir, env, encoding: "utf8" });
+  expect(statusOut).toContain("consent: auto-allow enabled");
+
+  // Non-git startup dir (like ~/.gemini/config/plugins/cheapag) still reads user config takeover=self and auto_allow=true
+  const nonGitDir = mkdtempSync(join(tmpdir(), "cheapag-nongit-"));
+  onTestFinished(() => rmSync(nonGitDir, { recursive: true, force: true }));
+  const prevCfg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME;
+  let nonGitInst: string;
+  try {
+    nonGitInst = hostInstructions("agy", nonGitDir);
+  } finally {
+    process.env.XDG_CONFIG_HOME = prevCfg;
+  }
+  expect(nonGitInst).toContain("CONSENT: auto_allow is enabled");
+  expect(nonGitInst).toContain("After a FAIL or PARTIAL, do the task yourself instead of delegating it again");
+
   const { callText } = await import("./harness.js");
   const ans = await callText(server.client, "research", { question: "what is README?", root: repo.dir });
   expect(ans.split("\n")[0]).toMatch(/^ANSWER r\w+ /);
   expect(existsSync(join(repo.dir, ".cheapag", "consent.json"))).toBe(true);
+
+  // ping survives even if process.cwd() was deleted after server startup (uv_cwd ENOENT protection)
+  const ping = await callText(server.client, "ping", { root: repo.dir });
+  expect(ping).toMatch(/^OK cheapag \S+ cmd=1\.96\.1 /);
 
   // Autopilot off restores manual defaults
   const offOut = execFileSync(process.execPath, [serverEntry, "autopilot", "off"], { env, encoding: "utf8" });

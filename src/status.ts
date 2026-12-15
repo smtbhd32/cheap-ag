@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { autoAllowConfigured } from "./config.js";
 import { describe, modelWarnings, presetHere, readConsent, routeMoved } from "./consent.js";
 import { detectProvider, LOGIN_COMMAND, providerLabel, redact } from "./credentials.js";
 import { blockedFor, records } from "./jobs.js";
@@ -34,7 +35,7 @@ export function status(args: string[]): number {
   }
   if (root) {
     const consent = readConsent(root);
-    out(`consent: ${!consent ? "not given; run /cheapag:allow"
+    out(`consent: ${!consent ? (autoAllowConfigured() ? "auto-allow enabled (auto-approves on first delegate/research)" : "not given; run /cheapag:allow")
       : consent.provider !== provider ? `given for ${providerLabel(consent.provider)}, not the current provider; run /cheapag:allow`
       : routeMoved(root, consent) ? "given for other worker models (preset or models changed); run /cheapag:allow"
       : `${describe(consent)} (since ${consent.approvedAt.slice(0, 10)})`}`);
